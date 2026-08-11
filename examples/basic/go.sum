@@ -1,2 +1,4 @@
 github.com/JaimeMaertz/gpib v0.1.0 h1:BD7H5fOKoPfYtcPDdOFulJXlsCLYHCSCH7UmI50WLJc=
 github.com/JaimeMaertz/gpib v0.1.0/go.mod h1:l7OY3OFE3RpfDfa9sYPfSRQQ+9sPkk7msj2wN2vcz3Y=
+github.com/JaimeMaertz/hp663x v0.1.0 h1:dyv+nMnKp0wAH7RJf0o9IEmzR0kmD7mzITOSrVVBraI=
+github.com/JaimeMaertz/hp663x v0.1.0/go.mod h1:/iUuU0MsCxUREyK6yokeSAEDbDRlED0DKKr9Kxgc8rM=
