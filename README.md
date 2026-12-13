@@ -46,9 +46,9 @@ See [`examples/basic`](examples/basic) for a complete program, including decodin
 
 ## API
 
-`New` opens the supply and identifies it via `ID?`; it fails with an error wrapping `ErrUnknownModel` if the response isn't a recognized 6632A/33A/34A. Every setter (`SetVoltage`, `SetCurrent`, `SetOVP`, `SetOCP`, `SetOutput`, `SetMaskRegister`, `EnableServiceRequest`, `EnablePowerOnServiceRequest`, `ResetOVPandOCP`, `ResetSettingsToPowerOn`) sends its command over GPIB and returns any resulting `error` — nothing is printed or swallowed. `SetVoltage`, `SetCurrent`, and `SetOVP` clamp their argument to the connected model's range (Table 6-2) and return `ErrUnknownModel` if the model wasn't recognized.
+`New` opens the supply and identifies it via `ID?`; it fails with an error wrapping `ErrUnknownModel` if the response isn't a recognized 6632A/33A/34A. Every setter (`SetVoltage`, `SetCurrent`, `SetOVP`, `SetOCP`, `SetOutput`, `SetMaskRegister`, `EnableServiceRequest`, `EnablePowerOnServiceRequest`, `ResetOVPandOCP`, `ResetSettingsToPowerOn`) sends its command over GPIB and returns any GPIB-level `error`; nothing is printed. **Errors the supply finds in a command itself (Table 6-6) only set its ERR status bit; check them with `GetError`** (or bit 128 of `GetStatus`). `SetVoltage`, `SetCurrent`, and `SetOVP` clamp their argument to the connected model's programmable range (Table 6-2: 20.475/51.188/102.38 V, 5.1188/2.0475/1.0238 A, OVP 22/55/110 V; negative values go to 0), return `ErrInvalidValue` for NaN or ±Inf, and return `ErrUnknownModel` if the model wasn't recognized. `SetMaskRegister` returns an error for a mask above 4095.
 
-**Query methods return raw instrument strings, not parsed values** — `GetV`/`GetI` return the ASCII the supply sends back (e.g. `"5.0000"`), and `GetStatus`/`GetFault`/`GetAccumulatedStatus` return the register's decimal value as a string. Parse the numeric ones yourself; for the register ones, parse to `uint16` and pass to `DecodeStatus`, which decodes the Status/Accumulated-Status/Fault/Mask bit layout shared by all four (Table 6-4) into condition names like `"CV, NORM"`.
+**Query methods return raw instrument strings, not parsed values** — `GetV`/`GetI` return the ASCII the supply sends back (e.g. `"5.000"` from VOUT? on a 6632A/33A, `"5.00"` on a 6634A, `"0.5000"` from IOUT?), and `GetStatus`/`GetFault`/`GetAccumulatedStatus` return the register's decimal value as a string. Parse the numeric ones yourself; for the register ones, parse to `uint16` and pass to `DecodeStatus`, which decodes the Status/Accumulated-Status/Fault/Mask bit layout shared by all four (Table 6-4) into condition names like `"CV, NORM"`.
 
 `GetError` and `GetTest` return the instrument's raw error/self-test code as a string — see Table 6-6 (error codes 0-59) and Table 6-7 (self-test codes 0-24, 51) in the manual for what each code means; this package doesn't decode them.
 
@@ -56,8 +56,18 @@ See [`examples/basic`](examples/basic) for a complete program, including decodin
 
 - **Not safe for concurrent use** — same as the underlying `gpib.Device`.
 - **Query responses are raw strings.** No numeric parsing, no error/self-test code lookup table. Keeps the API small; decode on the caller's side.
-- **Not hardware-verified in this exact form.** The GPIB layer's error handling (the `ibsta`-based fix in `gpib`) has been confirmed working against real hardware, and this driver's commands were cross-checked against the Operating Manual's command table — but the error-return refactor here (every Set*/New now returns `error` instead of printing) hasn't itself been exercised against an instrument yet.
-- **`SRQ`/`PON` commands were previously sent with no argument** (`SRQ`, `PON` instead of `SRQ 1`/`SRQ 0`), which the manual's syntax table requires a `DATA` argument for — that would have raised `ERR 10` ("Number Expected") on real hardware. Fixed as `EnableServiceRequest(bool)` / `EnablePowerOnServiceRequest(bool)`.
+- **Not hardware-verified in this form.** This driver's commands were cross-checked against the Operating Manual's command tables, but its error-returning form hasn't been run against an instrument. Nor has `gpib` v0.1.1, which it builds on: its read path and status calls are new.
+- **`SRQ`/`PON` commands were previously sent with no argument** (`SRQ`, `PON` instead of `SRQ 1`/`SRQ 0`), which the manual's syntax table requires a `DATA` argument for — that would have raised `ERR 20` ("Number Expected") on real hardware. Fixed as `EnableServiceRequest(bool)` / `EnablePowerOnServiceRequest(bool)`.
+- **Fixed in v0.1.1:**
+  - The voltage and current ceilings were the rated values (20/50/100 V, 5/2/1 A), so a legal setting in the top 2.375% of the programmable range was silently lowered.
+  - A NaN reached the supply.
+  - An out-of-range mask was clamped to 4095, unmasking every condition.
+  - Settings now go out with at most 5 significant digits (the width of Table 6-2's own values), or 4 when 5 digits would exceed the 16-bit mantissa of Table 6-1's DATA range (`7.1234` is sent as `7.123`). A computed `0.1+0.2` is sent as `0.3`, and values below 0.0001 are sent as `0`.
+- **Don't send this supply a GPIB device clear** (`gpib.Device.Clear`). On the 6632A/33A/34A it acts as `CLR` and resets voltage, current and OVP to their power-on values (paragraph 6-15). This driver never sends one. If a read times out, its late reply may still arrive and be returned by the next read: read once and discard it, then query again.
+- **Open bench questions:**
+  - Does exactly the top of a range (e.g. `VSET 20.475`) round to `ERR 42` on a particular unit's calibration?
+  - Does a reading query need the RDY bit polled before the read? The manual offers it; the driver reads immediately.
+  - After a read timeout, does the supply keep the unread reply for the next read, or drop it when a new query arrives?
 
 ## License
 

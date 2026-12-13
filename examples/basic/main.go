@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 
 	"github.com/JaimeMaertz/hp663x"
 )
@@ -46,7 +47,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("get status: %v", err)
 	}
-	var raw uint16
-	fmt.Sscanf(status, "%d", &raw)
-	fmt.Println("Status:", hp663x.DecodeStatus(raw))
+	raw, err := strconv.ParseUint(status, 10, 16)
+	if err != nil {
+		log.Fatalf("parse status %q: %v", status, err)
+	}
+	fmt.Println("Status:", hp663x.DecodeStatus(uint16(raw)))
 }

@@ -12,6 +12,8 @@ package hp663x
 import (
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/JaimeMaertz/gpib"
@@ -23,13 +25,57 @@ import (
 // ID that isn't a recognized 6632A/33A/34A.
 var ErrUnknownModel = errors.New("hp663x: unknown model")
 
-// Per-model output ceilings, from Table 6-2 of the Operating Manual. The
-// set of keys also defines which ID? responses New recognizes.
+// Per-model programmable ranges, Table 6-2 of the Operating Manual. These
+// are 2.375% above the rated 20/50/100 V and 5/2/1 A (Table 6-2's
+// footnote); the model order is from Table 1-1's programming-range rows.
+// The set of keys also defines which ID? responses New recognizes.
 var (
-	maxVoltage = map[string]float64{"HP6632A": 20, "HP6633A": 50, "HP6634A": 100}
-	maxCurrent = map[string]float64{"HP6632A": 5, "HP6633A": 2, "HP6634A": 1}
+	maxVoltage = map[string]float64{"HP6632A": 20.475, "HP6633A": 51.188, "HP6634A": 102.38}
+	maxCurrent = map[string]float64{"HP6632A": 5.1188, "HP6633A": 2.0475, "HP6634A": 1.0238}
 	maxOVP     = map[string]float64{"HP6632A": 22, "HP6633A": 55, "HP6634A": 110}
 )
+
+// ErrInvalidValue is returned for a NaN or infinite setting, which would
+// otherwise go to the supply as text it rejects.
+var ErrInvalidValue = errors.New("hp663x: value is NaN or infinite")
+
+// setting formats v for VSET/ISET/OVSET after clamping it to [0, hi], with
+// at most 5 significant digits. That is the width of Table 6-2's own
+// values (20.475, 5.1188, 102.38: each mantissa fits the 16-bit "65535" of
+// Table 6-1's DATA range) and finer than every model's resolution. A
+// computed value such as 0.1+0.2 goes out as "0.3", not
+// "0.30000000000000004", and nothing goes out in exponent form: anything
+// below 1e-4 (under every resolution in Table 6-2) is sent as 0, which also
+// turns -0 into 0.
+func setting(v, hi float64) (string, error) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "", ErrInvalidValue
+	}
+	v = clamp(v, 0, hi)
+	if v < 1e-4 {
+		v = 0
+	}
+	s := strconv.FormatFloat(v, 'g', 5, 64)
+	if mantissa(s) > 65535 {
+		// Five digits can still exceed the 16-bit DATA mantissa whenever
+		// the leading digits are 6.5536 or more (7.1234, 70.123); four
+		// never do, and stay finer than every resolution in Table 6-2.
+		s = strconv.FormatFloat(v, 'g', 4, 64)
+	}
+	return s, nil
+}
+
+// mantissa returns the digits of a plain decimal string as an integer,
+// ignoring the decimal point and leading zeros ("0.70123" → 70123).
+func mantissa(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			n = n*10 + int(r-'0')
+		}
+	}
+	return n
+}
 
 // Device controls one HP 6632A/33A/34A power supply over GPIB. The zero
 // value is not usable; call New to obtain a ready Device.
@@ -132,39 +178,53 @@ func (d *Device) GetRomID() (string, error) {
 	return d.WriteRead("ROM?")
 }
 
-// SetVoltage sends VSET, clamped to [0, model max] from Table 6-2. It
-// returns ErrUnknownModel if the Device's model isn't recognized.
+// SetVoltage sends VSET, clamped to [0, the model's programmable maximum]
+// from Table 6-2 (20.475, 51.188 or 102.38 V). A negative value is sent as
+// 0, the safe direction (the supply itself would reject it). It returns
+// ErrUnknownModel if the Device's model isn't recognized, and
+// ErrInvalidValue for NaN or ±Inf.
 func (d *Device) SetVoltage(voltage float64) error {
 	ceiling, ok := maxVoltage[d.model]
 	if !ok {
 		return ErrUnknownModel
 	}
-	voltage = clamp(voltage, 0, ceiling)
-	return d.gpib.Write(fmt.Sprintf("VSET %.4f", voltage))
+	v, err := setting(voltage, ceiling)
+	if err != nil {
+		return err
+	}
+	return d.gpib.Write("VSET " + v)
 }
 
-// SetCurrent sends ISET, clamped to [0, model max] from Table 6-2. It
-// returns ErrUnknownModel if the Device's model isn't recognized.
+// SetCurrent sends ISET, clamped to [0, the model's programmable maximum]
+// from Table 6-2 (5.1188, 2.0475 or 1.0238 A). Values below the model's
+// minimum are raised to it by the supply without an error (Table 6-2,
+// second footnote). Errors as for SetVoltage.
 func (d *Device) SetCurrent(current float64) error {
 	ceiling, ok := maxCurrent[d.model]
 	if !ok {
 		return ErrUnknownModel
 	}
-	current = clamp(current, 0, ceiling)
-	return d.gpib.Write(fmt.Sprintf("ISET %.4f", current))
+	v, err := setting(current, ceiling)
+	if err != nil {
+		return err
+	}
+	return d.gpib.Write("ISET " + v)
 }
 
-// SetOVP sends OVSET, clamped to [0, model max] from Table 6-2. Tripping
-// OVP fires the SCR crowbar and disables the output until
-// ResetOVPandOCP is sent (paragraph 6-12). It returns ErrUnknownModel if
-// the Device's model isn't recognized.
+// SetOVP sends OVSET, clamped to [0, model max] from Table 6-2 (22, 55 or
+// 110 V). Tripping OVP fires the SCR crowbar and disables the output until
+// ResetOVPandOCP or ResetSettingsToPowerOn is sent (paragraph 6-12).
+// Errors as for SetVoltage.
 func (d *Device) SetOVP(voltage float64) error {
 	ceiling, ok := maxOVP[d.model]
 	if !ok {
 		return ErrUnknownModel
 	}
-	voltage = clamp(voltage, 0, ceiling)
-	return d.gpib.Write(fmt.Sprintf("OVSET %.2f", voltage))
+	v, err := setting(voltage, ceiling)
+	if err != nil {
+		return err
+	}
+	return d.gpib.Write("OVSET " + v)
 }
 
 // SetOCP sends OCP 1 or OCP 0 to arm or disarm overcurrent protection
@@ -191,17 +251,20 @@ func (d *Device) SetOutput(enable bool) error {
 // ResetSettingsToPowerOn sends CLR to return the supply to its power-on
 // default state and clear the PON bit in the Serial Poll register. It
 // takes longer than an average command while internal circuits settle
-// (paragraph 6-15).
+// (paragraph 6-15). A GPIB device clear has the same effect on this supply
+// (same paragraph), which is why this driver never sends one, not even
+// after a read timeout; don't call gpib's Clear on it either.
 func (d *Device) ResetSettingsToPowerOn() error {
 	return d.gpib.Write("CLR")
 }
 
 // SetMaskRegister sends UNMASK to select which Status register bits
 // (Table 6-4) set the corresponding bit in the Fault register when they
-// go true. mask is clamped to [0, 4095] (paragraph 6-21).
+// go true. mask must be 0-4095 (paragraph 6-21); a larger value is an
+// error, not clamped, since 4095 would unmask every condition.
 func (d *Device) SetMaskRegister(mask uint16) error {
 	if mask > 4095 {
-		mask = 4095
+		return fmt.Errorf("hp663x: mask %d out of range 0-4095", mask)
 	}
 	return d.gpib.Write(fmt.Sprintf("UNMASK %d", mask))
 }
