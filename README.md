@@ -56,7 +56,7 @@ See [`examples/basic`](examples/basic) for a complete program, including decodin
 
 - **Not safe for concurrent use** — same as the underlying `gpib.Device`.
 - **Query responses are raw strings.** No numeric parsing, no error/self-test code lookup table. Keeps the API small; decode on the caller's side.
-- **Not hardware-verified in this form.** This driver's commands were cross-checked against the Operating Manual's command tables, but its error-returning form hasn't been run against an instrument. Nor has `gpib` v0.1.1, which it builds on: its read path and status calls are new.
+- **Lightly tested on hardware.** Earlier versions were used and tested lightly with a real supply, and every command was cross-checked against the Operating Manual's command tables. The v0.1.1 changes (programmable-range ceilings, the setting format) and `gpib` v0.1.1's new read path haven't yet been run on an instrument. More bench testing is planned; the open questions are below.
 - **`SRQ`/`PON` commands were previously sent with no argument** (`SRQ`, `PON` instead of `SRQ 1`/`SRQ 0`), which the manual's syntax table requires a `DATA` argument for — that would have raised `ERR 20` ("Number Expected") on real hardware. Fixed as `EnableServiceRequest(bool)` / `EnablePowerOnServiceRequest(bool)`.
 - **Fixed in v0.1.1:**
   - The voltage and current ceilings were the rated values (20/50/100 V, 5/2/1 A), so a legal setting in the top 2.375% of the programmable range was silently lowered.
