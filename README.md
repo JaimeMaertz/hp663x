@@ -63,11 +63,14 @@ See [`examples/basic`](examples/basic) for a complete program, including decodin
   - A NaN reached the supply.
   - An out-of-range mask was clamped to 4095, unmasking every condition.
   - Settings now go out with at most 5 significant digits (the width of Table 6-2's own values), or 4 when 5 digits would exceed the 16-bit mantissa of Table 6-1's DATA range (`7.1234` is sent as `7.123`). A computed `0.1+0.2` is sent as `0.3`, and values below 0.0001 are sent as `0`.
-- **Don't send this supply a GPIB device clear** (`gpib.Device.Clear`). On the 6632A/33A/34A it acts as `CLR` and resets voltage, current and OVP to their power-on values (paragraph 6-15). This driver never sends one. If a read times out, its late reply may still arrive and be returned by the next read: read once and discard it, then query again.
-- **Open bench questions:**
-  - Does exactly the top of a range (e.g. `VSET 20.475`) round to `ERR 42` on a particular unit's calibration?
-  - Does a reading query need the RDY bit polled before the read? The manual offers it; the driver reads immediately.
-  - After a read timeout, does the supply keep the unread reply for the next read, or drop it when a new query arrives?
+- **Don't send this supply a GPIB device clear** (`gpib.Device.Clear`). On the 6632A/33A/34A it acts as `CLR` and resets voltage, current and OVP to their power-on values (paragraph 6-15). This driver never sends one. (A late reply after a read timeout isn't a problem on a 6634A, which drops unread replies when a new query arrives; see below.)
+- **Answered on a 6634A (2026-12-12):**
+  - The exact top of the range (`VSET 102.38`, `ISET 1.0238`) is accepted, with no `ERR 42`.
+  - Long numbers are accepted too: `VSET 0.30000000000000004` and `VSET 7.1234` both give `ERR 0`. The 4-digit fallback is a margin, not a necessity, on that unit.
+  - Reading straight after a query works without polling RDY (50 in a row, no `ERR 8`).
+  - An unread reply is dropped when a new query arrives, so a late reply doesn't answer the next query.
+  
+  The 6632A and 6633A weren't tested.
 
 ## License
 
